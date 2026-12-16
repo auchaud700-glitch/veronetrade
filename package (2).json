@@ -1,0 +1,8 @@
+{
+  "name": "achat-vente",
+  "version": "1.0.0",
+  "description": "Tirage aléatoire ACHAT / VENTE partagé et vérifiable",
+  "main": "server.js",
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=18" }
+}
