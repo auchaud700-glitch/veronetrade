@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Achat ou Vente ?</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{
+  box-sizing:border-box;
+  padding-top:env(safe-area-inset-top,0px);
+  padding-bottom:env(safe-area-inset-bottom,0px);
+  --bg:#f5f6f8;--fg:#14171c;--muted:#6b7280;--card:#ffffff;--line:#e3e6ea;
+  --buy:#16a34a;--sell:#dc2626;--idle:#9aa3af;
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){--bg:#0f1216;--fg:#f1f3f5;--muted:#8b95a3;--card:#181c22;--line:#2a2f37;--buy:#22c55e;--sell:#ef4444;--idle:#4b5563;color-scheme:dark;}
+}
+:root[data-theme="dark"]{--bg:#0f1216;--fg:#f1f3f5;--muted:#8b95a3;--card:#181c22;--line:#2a2f37;--buy:#22c55e;--sell:#ef4444;--idle:#4b5563;color-scheme:dark;}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--fg);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;display:flex;align-items:center;justify-content:center;padding:16px}
+main{width:100%;max-width:420px;text-align:center}
+h1{font-size:1rem;font-weight:600;color:var(--muted);letter-spacing:.08em;text-transform:uppercase;margin:0 0 20px}
+#result{background:var(--card);border:1px solid var(--line);border-radius:20px;height:180px;display:flex;align-items:center;justify-content:center;font-size:clamp(2.2rem,12vw,3.4rem);font-weight:800;letter-spacing:.04em;color:var(--idle);transition:background .25s,color .25s,border-color .25s}
+#result.buy{background:var(--buy);color:#fff;border-color:var(--buy)}
+#result.sell{background:var(--sell);color:#fff;border-color:var(--sell)}
+#result.spin{animation:pulse .12s infinite alternate}
+@keyframes pulse{from{opacity:.55}to{opacity:1}}
+button{margin-top:20px;width:100%;padding:18px;font-size:1.15rem;font-weight:700;border:0;border-radius:14px;background:var(--fg);color:var(--bg);cursor:pointer}
+button:active{transform:scale(.98)}
+button:disabled{opacity:.55;cursor:not-allowed}
+#msg{min-height:20px;margin-top:12px;color:var(--muted);font-size:.85rem}
+#history{display:flex;gap:8px;justify-content:center;margin-top:14px;min-height:18px}
+.dot{width:18px;height:18px;border-radius:50%}
+.dot.buy{background:var(--buy)}.dot.sell{background:var(--sell)}
+#stats{margin-top:12px;color:var(--muted);font-size:.9rem}
+#proof{margin-top:8px;font-size:.8rem;min-height:18px;color:var(--muted)}
+#proof.ok{color:var(--buy)}#proof.bad{color:var(--sell)}
+small{display:block;margin-top:22px;color:var(--muted);font-size:.75rem}
+</style>
+</head>
+<body>
+<main>
+  <h1>Achat ou Vente ?</h1>
+  <div id="result" aria-live="polite">?</div>
+  <button id="go">Générer</button>
+  <div id="msg"></div>
+  <div id="history" aria-label="Derniers tirages"></div>
+  <div id="stats"></div>
+  <div id="proof"></div>
+  <small>Tirage 50/50 fait par le serveur : empreinte d’un secret publiée à l’avance + nombre aléatoire du visiteur, vérifiable dans ton navigateur. Même résultat pour tous ceux qui appuient dans la même fenêtre de 10 secondes. Aucune logique ni analyse : ce n’est pas un conseil financier.</small>
+</main>
+<script>
+(function(){
+  var COOL=10000, KEY='av_last_press';
+  var res=document.getElementById('result'),btn=document.getElementById('go'),
+      msg=document.getElementById('msg'),hist=document.getElementById('history'),
+      stats=document.getElementById('stats'),proof=document.getElementById('proof');
+  var lastPress=0,busy=false,timer=null;
+  try{lastPress=+localStorage.getItem(KEY)||0;}catch(e){}
+  if(lastPress>Date.now())lastPress=0;
+
+  function hex(n){var a=new Uint8Array(n),s='';crypto.getRandomValues(a);for(var i=0;i<n;i++)s+=('0'+a[i].toString(16)).slice(-2);return s;}
+  var cid=null;try{cid=localStorage.getItem('av_cid');}catch(e){}
+  if(!cid){cid=hex(12);try{localStorage.setItem('av_cid',cid);}catch(e){}}
+  async function sha(s){
+    var b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s));
+    return Array.from(new Uint8Array(b)).map(function(x){return ('0'+x.toString(16)).slice(-2);}).join('');
+  }
+  function outcome(h){return parseInt(h.slice(0,2),16)%2===0?'buy':'sell';}
+
+  function refreshBtn(){
+    var left=Math.ceil((lastPress+COOL-Date.now())/1000);
+    if(left>0){btn.disabled=true;btn.textContent='Patiente '+left+' s';}
+    else{btn.disabled=busy;btn.textContent='Générer';if(timer){clearInterval(timer);timer=null;}}
+  }
+  function startCooldown(){refreshBtn();if(!timer)timer=setInterval(refreshBtn,250);}
+
+  async function api(url,opt){
+    var ctl=new AbortController(),t=setTimeout(function(){ctl.abort();},70000); // le serveur gratuit peut mettre ~1 min à se réveiller
+    try{opt=opt||{};opt.signal=ctl.signal;return await fetch(url,opt);}finally{clearTimeout(t);}
+  }
+  async function verify(d,nonce,pre){
+    try{
+      if(await sha(d.secret)!==d.commit)return 'bad';
+      if(outcome(await sha(d.secret+'|'+d.nonce))!==d.result)return 'bad';
+      if(d.nonce===nonce&&pre!==d.commit)return 'late';
+      return 'ok';
+    }catch(e){return 'none';}
+  }
+  function show(d,v){
+    res.className=d.result;
+    res.textContent=d.result==='buy'?'ACHAT':'VENTE';
+    hist.innerHTML='';
+    String(d.history||'').split('').forEach(function(c){
+      var dot=document.createElement('span');dot.className='dot '+(c==='B'?'buy':'sell');hist.appendChild(dot);
+    });
+    stats.textContent='Total — Achats : '+(d.buys||0)+'  ·  Ventes : '+(d.sells||0);
+    proof.className=v==='ok'?'ok':(v==='bad'||v==='late')?'bad':'';
+    proof.textContent=v==='ok'?'✔ Tirage vérifié : secret engagé à l’avance.'
+      :v==='bad'?'⚠ La vérification a échoué : ne fais pas confiance à ce résultat.'
+      :v==='late'?'⚠ Le secret n’avait pas été engagé avant mon appui.'
+      :'Vérification indisponible.';
+  }
+
+  btn.addEventListener('click',async function(){
+    if(busy||Date.now()<lastPress+COOL)return;
+    busy=true;msg.textContent='';
+    lastPress=Date.now();
+    try{localStorage.setItem(KEY,String(lastPress));}catch(e){}
+    startCooldown();
+    res.className='spin';res.textContent='…';proof.textContent='';proof.className='';
+    var slow=setTimeout(function(){msg.textContent='Le serveur se réveille, patiente quelques secondes…';},4000);
+    try{
+      var pre=(await (await api('/api/commit')).json()).commit;   // empreinte publiée AVANT mon appui
+      var nonce=hex(12);
+      var r=await api('/api/generate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({nonce:nonce,cid:cid})});
+      var d=await r.json();
+      if(r.status===429){
+        lastPress=Date.now()-(COOL-(d.retryAfterMs||COOL));
+        res.className='';res.textContent='?';startCooldown();
+        msg.textContent='Trop tôt : attends la fin du compte à rebours.';
+      }else if(!r.ok){throw new Error('http');}
+      else{msg.textContent='';show(d,await verify(d,nonce,pre));}
+    }catch(e){
+      res.className='';res.textContent='?';
+      msg.textContent='Connexion impossible pour le moment. Réessaie.';
+      lastPress=0;try{localStorage.removeItem(KEY);}catch(x){}
+    }
+    clearTimeout(slow);busy=false;refreshBtn();
+  });
+  if(lastPress+COOL>Date.now())startCooldown();
+})();
+</script>
+</body>
+</html>
